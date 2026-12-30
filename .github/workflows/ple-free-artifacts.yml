@@ -1,0 +1,133 @@
+name: ple-free-artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "Comma-separated task ids"
+        required: true
+        default: "fire-test-validation-memo,landscape-sheet-revision,engineers-estimate-check,footing-settlement-verification,solar-supplemental-review,solar-witness-test-package"
+      model:
+        description: "Gemini model id (free tier)"
+        required: true
+        default: "gemini-3.5-flash-lite"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - id: split
+        run: |
+          python3 - <<'PY'
+          import json, os
+          tasks = [t.strip() for t in os.environ["TASKS"].split(",") if t.strip()]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"task": tasks}) + "\n")
+          PY
+        env:
+          TASKS: ${{ inputs.tasks }}
+
+  run-task:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: Clone PLE kit and harness
+        run: |
+          git clone --depth 1 https://github.com/google-research/ple ple-kit
+          git clone --depth 1 https://github.com/hukisara/ple-budget-capped-harness harness
+      - name: Configure harness for free-tier dev run
+        run: |
+          python3 - <<'PY'
+          import re
+          p = "harness/submission.yaml"
+          s = open(p).read()
+          s = re.sub(r"model_api:.*", "model_api: openai-compatible/${{ inputs.model }}\nmodel_base_url: https://example.invalid/v1", s)
+          # 2026-12-30: keep the submitted v2 caps (80 turns / 120 min) so runs compare with the gemini-3.8-flash artifacts.
+          open(p, "w").write(s)
+          print(open(p).read())
+          PY
+          rm -rf harness/artifacts harness/.git
+          mkdir -p harness/artifacts
+      - name: Install uv and Harbor
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install harbor==0.20.0 --with websockets
+      - name: Start auth-header proxy
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          cat > /tmp/proxy.py <<'PY'
+          import http.client, os
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          KEY = os.environ["GEMINI_API_KEY"]
+          class H(BaseHTTPRequestHandler):
+              protocol_version = "HTTP/1.1"
+              def log_message(self, *a): pass
+              def _fwd(self):
+                  n = int(self.headers.get("Content-Length") or 0)
+                  body = self.rfile.read(n) if n else None
+                  path = self.path
+                  if path.startswith("/v1/"):
+                      path = "/v1beta/openai/" + path[4:]
+                  conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=600)
+                  headers = {"Content-Type": self.headers.get("Content-Type", "application/json"),
+                             "Authorization": "Bearer " + KEY,
+                             "x-goog-api-key": KEY}
+                  conn.request(self.command, path, body=body, headers=headers)
+                  r = conn.getresponse()
+                  self.send_response(r.status)
+                  for k, v in r.getheaders():
+                      if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                          self.send_header(k, v)
+                  self.send_header("Transfer-Encoding", "chunked")
+                  self.end_headers()
+                  while True:
+                      chunk = r.read1(65536)
+                      if not chunk:
+                          break
+                      self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                      self.wfile.flush()
+                  self.wfile.write(b"0\r\n\r\n")
+                  self.wfile.flush()
+                  conn.close()
+              do_GET = _fwd
+              do_POST = _fwd
+          ThreadingHTTPServer(("0.0.0.0", 8090), H).serve_forever()
+          PY
+          nohup python3 /tmp/proxy.py > /tmp/proxy.log 2>&1 &
+          sleep 2
+          code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' http://localhost:8090/v1/chat/completions -H 'Content-Type: application/json' -H 'Authorization: Bearer dummy' -d '{"model":"${{ inputs.model }}","messages":[{"role":"user","content":"hi"}],"max_tokens":5}')
+          echo "smoke status: $code"
+          head -c 300 /tmp/smoke.json; echo
+          test "$code" = "200"
+      - name: Run task
+        working-directory: ple-kit
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          printf 'MODEL_API_KEY=dummy\nHF_TOKEN=%s\n' "$HF_TOKEN" > local.env
+          uv run python eval/run.py ../harness --env-file local.env --model-base-url http://localhost:8090/v1 --tasks ${{ matrix.task }} --trials 1 || { echo '--- serve.log tail ---'; find runs -name serve.log -exec tail -n 120 {} \; ; exit 1; }
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifacts-${{ matrix.task }}
+          path: |
+            harness/artifacts/
+            ple-kit/runs/
+          retention-days: 30
+          if-no-files-found: warn
