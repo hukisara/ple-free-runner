@@ -10,7 +10,7 @@ repo = os.environ["GITHUB_REPOSITORY"]
 entry = pathlib.Path(sys.argv[1]).resolve()
 kit = pathlib.Path(sys.argv[2]).resolve()
 out = pathlib.Path(sys.argv[3]).resolve()
-# App-state deliverables (files under app/) carry task data. They are never put in the public-bound
+# App-state deliverables (app/tools/ dumps, hidden folders) carry task data. They are never put in the public-bound
 # set: they go to a second entry copy that is pushed only while this repo is private.
 held_entry = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
 
@@ -48,7 +48,8 @@ for a in arts:
     if audit or lost or not info or info.get("ended") != "ok" or info.get("reward") is None:
         checked.append({"task": task, "artifact": a["id"], "used": False})
         continue
-    state = any(f.startswith("app/") or "/." in "/" + f for f in info.get("files", {}))
+    # app state = the tool/app data dumps and hidden folders; ordinary outputs can also sit under app/files/
+    state = any(f.startswith("app/tools/") or "/." in "/" + f for f in info.get("files", {}))
     target = held_entry if state else entry
     if target is None:
         checked.append({"task": task, "artifact": a["id"], "used": False, "why": "app state, repo public"})
