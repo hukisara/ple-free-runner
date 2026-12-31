@@ -3,7 +3,7 @@ name: kit-check
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/kit-check.yml]
+    paths: [.github/workflows/kit-check.yml, tools/mockmodel.py]
 permissions:
   contents: read
 jobs:
