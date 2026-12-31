@@ -141,14 +141,27 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           printf 'MODEL_API_KEY=dummy\nHF_TOKEN=%s\n' "$HF_TOKEN" > local.env
-          uv run python eval/run.py ../harness --env-file local.env --model-base-url http://localhost:8090/v1 --tasks ${{ matrix.task }} --trials 1 || { echo '--- serve.log tail ---'; find runs -name serve.log -exec tail -n 120 {} \; ; exit 1; }
+          uv run python eval/run.py ../harness --env-file local.env --model-base-url http://localhost:8090/v1 --tasks ${{ matrix.task }} --trials 1 || { echo '--- serve.log (status lines only) ---'; find runs -name serve.log -exec grep -hE '^(harness:|listening|audit:|Traceback|  File |[A-Za-z]+Error)' {} + | cut -c1-200 | tail -n 60; exit 1; }
+      # Harness status lines only (flags, audit counts). Full serve.log stays on the runner.
+      - name: Collect status lines
+        if: always()
+        working-directory: ple-kit
+        run: |
+          mkdir -p runs && find runs -name serve.log -path '*/agent/*' -exec grep -hE '^(harness:|audit:)' {} + | cut -c1-300 > status.log || true
+          cat status.log
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: artifacts-${{ matrix.task }}
+          # Public repo: allowlist only. Never upload run folders wholesale - they hold the gated
+          # task files (instructions, project files, graders) from the HF dataset.
           path: |
             harness/artifacts/
-            ple-kit/runs/
+            !harness/artifacts/*/trajectory.json
+            ple-kit/runs/*/results.json
+            ple-kit/runs/*/export.json
+            ple-kit/status.log
+            ple-kit/runs/*/attempt*/jobs/*/*/verifier/reward.json
           retention-days: 30
           if-no-files-found: warn
