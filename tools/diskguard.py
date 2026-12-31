@@ -31,16 +31,18 @@ def say(s):
     log.write(time.strftime("%H:%M:%S ") + s + "\n")
 
 
-def report(full):
+def report():
     say(f"free={free() / 1e9:.1f}GB")
     say("dirs:\n" + sh("sudo du -xsh /var/lib/docker/containers /var/lib/docker/overlay2 /var/lib/docker/volumes "
-                       "/var/lib/docker/buildkit /tmp $HOME/.cache $GITHUB_WORKSPACE 2>/dev/null"))
+                       "/var/lib/docker/buildkit /var/lib/containerd /tmp $HOME/.cache $GITHUB_WORKSPACE 2>/dev/null"))
     say("containers:\n" + sh("docker ps -as --format '{{.ID}} {{.Image}} {{.Status}} {{.Size}}' | cut -c1-160"))
     for c in sh("docker ps -q").split():
-        say(f"inside {c}:\n" + sh(f"docker exec {c} sh -c 'du -xk -d3 / 2>/dev/null | sort -rn | head -12' | cut -c1-160"))
-    if full:
-        say("big files:\n" + sh("sudo find / -xdev -type f -size +500M -printf '%s %p\\n' 2>/dev/null | sort -rn | head -15 | cut -c1-200", 300))
-        say("system df:\n" + sh("docker system df"))
+        say(f"inside {c}:\n" + sh(f"docker exec {c} sh -c 'du -xk -d3 / 2>/dev/null | sort -rn | head -12' | cut -c1-160", 45))
+
+
+def deep():  # slow: only after the containers are safe
+    say("big files:\n" + sh("sudo find / -xdev -type f -size +500M -printf '%s %p\\n' 2>/dev/null | sort -rn | head -15 | cut -c1-200", 200))
+    say("system df:\n" + sh("docker system df"))
 
 
 def rescue():
@@ -60,14 +62,15 @@ while True:
     if free() < LOW:
         say(f"LOW free={free() / 1e9:.1f}GB < {LOW / 1e9:.1f}GB")
         rescue()  # first: deliverables are small and must survive whatever happens next
-        report(full=True)
+        report()
         sh("sudo sh -c 'truncate -s 0 /var/lib/docker/containers/*/*-json.log'")
         say(f"after log truncation free={free() / 1e9:.1f}GB")
         if free() < LOW:
             sh("docker kill $(docker ps -q) 2>/dev/null")
             say("killed all containers")
+            deep()
             time.sleep(float(os.environ.get("COOLDOWN", "120")))  # stay on: the kit may start the task again
     elif time.time() - last > SAMPLE:
         last = time.time()
-        report(full=False)
+        report()
     time.sleep(INTERVAL)
