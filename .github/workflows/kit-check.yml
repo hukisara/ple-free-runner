@@ -1,0 +1,27 @@
+name: kit-check
+# Official readiness check of the public submission repo, with a local mock model. No secrets, no API quota.
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/kit-check.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: runner
+          persist-credentials: false
+      - run: |
+          git clone --depth 1 https://github.com/google-research/ple ple-kit
+          git clone https://github.com/hukisara/ple-budget-capped-harness entry
+          git -C entry rev-parse HEAD
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: |
+          nohup python3 runner/tools/mockmodel.py > /tmp/mock.log 2>&1 &
+          cd ple-kit
+          MODEL_PROXY_URL=http://localhost:4000 MODEL_PROXY_KEY=mock uv run python -m kit check ../entry
