@@ -2,6 +2,10 @@ name: kit-check
 # Official readiness check of the public submission repo, with a local mock model. No secrets, no API quota.
 on:
   workflow_dispatch:
+    inputs:
+      harness_ref:
+        description: "Harness branch"
+        default: "main"
   push:
     paths: [.github/workflows/kit-check.yml, tools/mockmodel.py]
 permissions:
@@ -15,9 +19,11 @@ jobs:
         with:
           path: runner
           persist-credentials: false
-      - run: |
+      - env:
+          HARNESS_REF: ${{ inputs.harness_ref || 'main' }}
+        run: |
           git clone --depth 1 https://github.com/google-research/ple ple-kit
-          git clone https://github.com/hukisara/ple-budget-capped-harness entry
+          git clone -b "$HARNESS_REF" https://github.com/hukisara/ple-budget-capped-harness entry
           git -C entry rev-parse HEAD
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

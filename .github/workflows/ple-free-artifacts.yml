@@ -16,6 +16,20 @@ on:
         type: boolean
         required: false
         default: false
+      # Defaults = the normal run. Any other value is a comparison run: its artifacts are named cmp-* and are
+      # never imported into the submission.
+      harness_ref:
+        description: "Harness branch"
+        required: false
+        default: "main"
+      max_turns:
+        description: "H_MAX_TURNS"
+        required: false
+        default: "80"
+      time_cap_min:
+        description: "H_TIME_CAP_MIN"
+        required: false
+        default: "120"
 
 jobs:
   prepare:
@@ -55,9 +69,12 @@ jobs:
           sparse-checkout: audit
           persist-credentials: false
       - name: Clone PLE kit and harness
+        env:
+          HARNESS_REF: ${{ inputs.harness_ref || 'main' }}
         run: |
           git clone --depth 1 https://github.com/google-research/ple ple-kit
-          git clone --depth 1 https://github.com/hukisara/ple-budget-capped-harness harness
+          git clone --depth 1 -b "$HARNESS_REF" https://github.com/hukisara/ple-budget-capped-harness harness
+          git -C harness rev-parse HEAD
       # Only with audit=true. Runs before the next step removes harness/.git; fails loudly if the patch no longer applies.
       - name: Apply audit patch
         if: ${{ inputs.audit }}
@@ -68,16 +85,20 @@ jobs:
           git -C harness status --short
           grep -n 'H_AUDIT' harness/submission.yaml
       - name: Configure harness for free-tier dev run
+        env:
+          MAX_TURNS: ${{ inputs.max_turns || '80' }}
+          TIME_CAP: ${{ inputs.time_cap_min || '120' }}
         run: |
           python3 - <<'PY'
-          import re
+          import os, re
+          turns, cap = int(os.environ["MAX_TURNS"]), int(os.environ["TIME_CAP"])
           p = "harness/submission.yaml"
           s = open(p).read()
           s = re.sub(r"model_api:.*", "model_api: openai-compatible/${{ inputs.model }}\nmodel_base_url: https://example.invalid/v1", s)
           # 2026-12-30: keep the submitted v2 caps (80 turns / 120 min) so runs compare with the gemini-3.8-flash artifacts.
           # 2026-12-31: the submission now declares 200 turns / 300 min; free runs stay at the measured v2 caps.
-          s, n1 = re.subn(r'H_MAX_TURNS: "\d+"', 'H_MAX_TURNS: "80"', s)
-          s, n2 = re.subn(r'H_TIME_CAP_MIN: "\d+"', 'H_TIME_CAP_MIN: "120"', s)
+          s, n1 = re.subn(r'H_MAX_TURNS: "\d+"', f'H_MAX_TURNS: "{turns}"', s)
+          s, n2 = re.subn(r'H_TIME_CAP_MIN: "\d+"', f'H_TIME_CAP_MIN: "{cap}"', s)
           assert n1 == 1 and n2 == 1
           open(p, "w").write(s)
           print(open(p).read())
@@ -157,7 +178,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: artifacts-${{ matrix.task }}
+          name: ${{ ((inputs.harness_ref || 'main') == 'main' && (inputs.max_turns || '80') == '80' && (inputs.time_cap_min || '120') == '120') && format('artifacts-{0}', matrix.task) || format('cmp-{0}-{1}-{2}-{3}', matrix.task, inputs.harness_ref, inputs.max_turns, inputs.time_cap_min) }}
           # Public repo: allowlist only. Never upload run folders wholesale - they hold the gated
           # task files (instructions, project files, graders) from the HF dataset.
           path: |
