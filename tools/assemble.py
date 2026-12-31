@@ -24,16 +24,17 @@ arts = json.loads(gh(f"repos/{repo}/actions/artifacts?per_page=100"))["artifacts
 arts = sorted((a for a in arts if not a["expired"] and a["name"].startswith("artifacts-")),
               key=lambda a: a["created_at"], reverse=True)
 chosen, held, checked = {}, {}, []
+later = []  # ran to the end but has no grade (grader quota): used only if no graded run exists
 work = pathlib.Path(tempfile.mkdtemp())
-for a in arts:
+def consider(a, ungraded):
     task = a["name"][len("artifacts-"):]
     if task in have or task in chosen or task in held:
-        continue
+        return
     blob = gh(f"repos/{repo}/actions/artifacts/{a['id']}/zip")
     digest = "sha256:" + hashlib.sha256(blob).hexdigest()
     if a.get("digest") and a["digest"] != digest:
         sys.exit(f"digest mismatch for artifact {a['id']}")
-    dest = work / str(a["id"])
+    dest = work / f"{a['id']}-{int(ungraded)}"
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         for n in z.namelist():
             # only the exported deliverables; task folders and traces are never extracted
@@ -45,22 +46,33 @@ for a in arts:
     # upload-artifact drops hidden folders by default: a task whose listed files are not all there
     # (app-state deliverables) is incomplete, and its file list names task files. Leave it out.
     lost = info and any(not (mf.parent / task / "files" / f).is_file() for f in info.get("files", {}))
-    if audit or lost or not info or info.get("ended") != "ok" or info.get("reward") is None:
-        checked.append({"task": task, "artifact": a["id"], "used": False})
-        continue
+    graded = bool(info) and info.get("reward") is not None
+    why = dict(manifest=bool(info), ended=info and info.get("ended"), graded=graded,
+               files=len(info.get("files", {})) if info else 0, lost=bool(lost), audit=audit)
+    if audit or lost or not info or info.get("ended") != "ok" or (not graded and not (ungraded and info.get("files"))):
+        if not ungraded:
+            checked.append({"task": task, "artifact": a["id"], "used": False, **why})
+            later.append(a)
+        return
     # app state = the tool/app data dumps and hidden folders; ordinary outputs can also sit under app/files/
     state = any(f.startswith("app/tools/") or "/." in "/" + f for f in info.get("files", {}))
     target = held_entry if state else entry
     if target is None:
         checked.append({"task": task, "artifact": a["id"], "used": False, "why": "app state, repo public"})
-        continue
+        return
     r = subprocess.run(["uv", "run", "python", "-m", "kit", "artifacts", str(target), "--from", str(dest / "harness")],
                        cwd=kit, capture_output=True, text=True)
     if not (target / "artifacts" / task).is_dir():
         sys.exit(f"import failed for {task} (rc={r.returncode})")
     model = json.loads(mf.read_text())["harness"].get("model_api")
     (held if state else chosen)[task] = {"artifact": a["id"], "run": a["workflow_run"]["id"], "created": a["created_at"],
-                    "sha256": digest, "reward": info["reward"], "model": model}
+                    "sha256": digest, "reward": info.get("reward"), "model": model}
+
+
+for a in arts:
+    consider(a, False)
+for a in later:
+    consider(a, True)
 
 for root in filter(None, (entry, held_entry)):
     for t in root.glob("artifacts/*/trajectory.json"):
@@ -83,11 +95,14 @@ if hits:
 r = subprocess.run(["uv", "run", "python", "-m", "kit", "artifacts", str(entry)], cwd=kit, capture_output=True, text=True)
 summary = [l for l in r.stdout.splitlines() if "dev tasks usable" in l]
 print(f"kit artifacts rc={r.returncode}", *summary, sep="\n")
+fmt = lambda v: "ungraded" if v is None else f"{v:.3f}"
+for c in checked:
+    print("skipped", c)
 for t, c in sorted(chosen.items()):
-    print(f"{t}\t{c['reward']:.3f}\t{c['artifact']}\t{c['model']}")
+    print(f"{t}\t{fmt(c['reward'])}\t{c['artifact']}\t{c['model']}")
 print(f"imported {len(chosen)}; skipped candidates {len(checked)}; total tasks {len(json.loads((entry / 'artifacts/manifest.json').read_text())['tasks'])}")
 for t, c in sorted(held.items()):
-    print(f"held\t{t}\t{c['reward']:.3f}\t{c['artifact']}")
+    print(f"held\t{t}\t{fmt(c['reward'])}\t{c['artifact']}")
 if held:
     shutil.copytree(held_entry / "artifacts", out.parent / "held" / "artifacts")
     (out.parent / "held" / "selection.json").write_text(json.dumps(held, indent=1))
