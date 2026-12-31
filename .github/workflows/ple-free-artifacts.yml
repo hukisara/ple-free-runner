@@ -187,7 +187,6 @@ jobs:
             ple-kit/runs/*/results.json
             ple-kit/runs/*/export.json
             ple-kit/status.log
-            ple-kit/runs/*/attempt*/jobs/*/*/verifier/reward.json
           # App-state deliverables live in hidden folders and hold task data: upload them only while this repo is private.
           include-hidden-files: ${{ github.event.repository.private }}
           retention-days: 30
