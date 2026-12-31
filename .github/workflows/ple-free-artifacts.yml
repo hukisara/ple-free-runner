@@ -57,10 +57,6 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          df -h /
       - name: Checkout runner files
         uses: actions/checkout@v4
         with:
@@ -69,6 +65,9 @@ jobs:
             audit
             tools
           persist-credentials: false
+      - name: Free disk space
+        run: |
+          CLASSIC_STORE=1 bash runner/tools/free-disk.sh
       - name: Clone PLE kit and harness
         env:
           HARNESS_REF: ${{ inputs.harness_ref || 'main' }}
