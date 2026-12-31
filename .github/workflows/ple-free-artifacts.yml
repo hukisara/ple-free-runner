@@ -75,6 +75,10 @@ jobs:
           s = open(p).read()
           s = re.sub(r"model_api:.*", "model_api: openai-compatible/${{ inputs.model }}\nmodel_base_url: https://example.invalid/v1", s)
           # 2026-12-30: keep the submitted v2 caps (80 turns / 120 min) so runs compare with the gemini-3.8-flash artifacts.
+          # 2026-12-31: the submission now declares 200 turns / 300 min; free runs stay at the measured v2 caps.
+          s, n1 = re.subn(r'H_MAX_TURNS: "\d+"', 'H_MAX_TURNS: "80"', s)
+          s, n2 = re.subn(r'H_TIME_CAP_MIN: "\d+"', 'H_TIME_CAP_MIN: "120"', s)
+          assert n1 == 1 and n2 == 1
           open(p, "w").write(s)
           print(open(p).read())
           PY
