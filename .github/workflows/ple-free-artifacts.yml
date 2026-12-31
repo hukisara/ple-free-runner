@@ -11,6 +11,11 @@ on:
         description: "Gemini model id (free tier)"
         required: true
         default: "gemini-3.5-flash-lite"
+      audit:
+        description: "Audit-and-repair loop on the deliverables (H_AUDIT=1)"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   prepare:
@@ -42,10 +47,26 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           df -h /
+      - name: Checkout audit files
+        if: ${{ inputs.audit }}
+        uses: actions/checkout@v4
+        with:
+          path: runner
+          sparse-checkout: audit
+          persist-credentials: false
       - name: Clone PLE kit and harness
         run: |
           git clone --depth 1 https://github.com/google-research/ple ple-kit
           git clone --depth 1 https://github.com/hukisara/ple-budget-capped-harness harness
+      # Only with audit=true. Runs before the next step removes harness/.git; fails loudly if the patch no longer applies.
+      - name: Apply audit patch
+        if: ${{ inputs.audit }}
+        run: |
+          git -C harness apply --check ../runner/audit/harness_h_audit.patch
+          git -C harness apply ../runner/audit/harness_h_audit.patch
+          cp runner/audit/audit.py runner/audit/loop.py harness/
+          git -C harness status --short
+          grep -n 'H_AUDIT' harness/submission.yaml
       - name: Configure harness for free-tier dev run
         run: |
           python3 - <<'PY'

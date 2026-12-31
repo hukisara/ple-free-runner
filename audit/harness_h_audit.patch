@@ -1,0 +1,74 @@
+diff --git a/serve.py b/serve.py
+index 66bd3b7..1106ce9 100755
+--- a/serve.py
++++ b/serve.py
+@@ -16,6 +16,7 @@ import sys
+ import time
+ 
+ import agent_core
++import loop as audit_loop
+ import taskbridge
+ 
+ FLAG = lambda k, d="1": os.environ.get(k, d) not in ("0", "", "false", "no")
+@@ -29,6 +30,7 @@ TRACE_DIR = os.environ.get("H_TRACE_DIR", "/tmp/trace")
+ TIME_CAP_MIN = int(os.environ.get("H_TIME_CAP_MIN", "0") or 0)
+ FILEGATE, DOCS, LEAN_CHECK = FLAG("H_FILEGATE", "0"), FLAG("H_DOCS", "0"), FLAG("H_LEAN_CHECK", "0")
+ GATE_ROUNDS = 2
++AUDIT = FLAG("H_AUDIT", "0")  # G: deterministic audit of the deliverables, flags only back to the worker (max 2 rounds)
+ PATH_RE = re.compile(r"(?<![\w.:/-])(/(?:[\w.\-]+/)+[\w.\-]+\.[A-Za-z0-9]{1,6})(?![\w/])")
+ 
+ GUIDE_TEXT = """
+@@ -88,6 +90,12 @@ async def missing_deliverables(session, task):
+   return bad
+ 
+ 
++def audit_log(event):
++  """Also to stderr (serve.log), so each round's flag counts survive with the run."""
++  print("audit:", json.dumps(event), file=sys.stderr)
++  tr(event)
++
++
+ def tr(event):
+   try:
+     os.makedirs(TRACE_DIR, exist_ok=True)
+@@ -130,6 +138,11 @@ async def solve(session):
+     return agent
+ 
+   task = session.instruction
++  if AUDIT:
++    try:
++      await audit_loop.start(session)
++    except Exception as e:  # the audit is optional
++      await session.log(f"audit setup failed: {e!r}")
+   plan = ""
+   if PLAN:
+     p = limit(make(session, "plan", PLANNER, read_only=True), 1 - PLAN_SHARE)
+@@ -140,7 +153,8 @@ async def solve(session):
+     session.final_message = ""
+     tr({"role": "plan", "text": plan[:4000]})
+   extra = ("\n\n## Plan from the planner (correct it where files show it is wrong)\n" + plan) if plan else ""
+-  sysx = (GUIDE_TEXT if GUIDE else "") + (DOCS_TEXT if DOCS else "") + (LEAN_TEXT if LEAN_CHECK else "")
++  sysx = (GUIDE_TEXT if GUIDE else "") + (DOCS_TEXT if DOCS else "") + (LEAN_TEXT if LEAN_CHECK else "") \
++      + (audit_loop.LEDGER_TEXT if AUDIT else "")
+   w = limit(make(session, "work", sysx, extra), CHECK_SHARE)
+   summary = await w.run()
+   tr({"role": "work", "summary": summary[:3000]})
+@@ -157,6 +171,9 @@ async def solve(session):
+     summary = await w.run(resume="Before finishing: these paths named in the task are missing or empty in the container: "
+                           + ", ".join(bad) + ". If any is a required deliverable, create it now (a complete, compliant "
+                           "version first), otherwise reply that it is not a deliverable. Then give your summary.") or summary
++  if AUDIT:
++    summary = await audit_loop.audit_and_repair(session, w, summary, time_for, root=session.workdir,
++                                                roots=[session.workdir, "/filesystem", "/app"], log=audit_log)
+   for i in range(FIX_ROUNDS if VERIFY else 0):
+     if not time_for(until(CHECK_SHARE / 2)):
+       break
+diff --git a/submission.yaml b/submission.yaml
+index 77d499e..0165636 100755
+--- a/submission.yaml
++++ b/submission.yaml
+@@ -16,3 +16,4 @@ env:
+   H_FILEGATE: "1"
+   H_DOCS: "1"
+   H_LEAN_CHECK: "1"
++  H_AUDIT: "1"
