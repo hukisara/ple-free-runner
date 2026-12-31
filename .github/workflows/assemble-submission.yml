@@ -20,13 +20,16 @@ jobs:
       - run: |
           git clone --depth 1 https://github.com/google-research/ple ple-kit
           git clone https://github.com/hukisara/ple-budget-capped-harness entry
+          cp -r entry held-entry && rm -rf held-entry/artifacts
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - env:
           GH_TOKEN: ${{ github.token }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           mkdir out
-          python3 -I runner/tools/assemble.py entry ple-kit out
+          # the held (app-state) entry is offered only while this repo is private
+          python3 -I runner/tools/assemble.py entry ple-kit out $([ "$PRIVATE" = true ] && echo held-entry)
       - working-directory: runner
         run: |
           git config user.name github-actions
@@ -38,3 +41,11 @@ jobs:
           git commit -qm "assembled artifacts"
           git push -qf origin assembled
           git rev-parse HEAD
+          if [ -d ../held ]; then
+            git checkout --orphan held
+            git rm -rfq .
+            cp -r ../held/. .
+            git add artifacts selection.json
+            git commit -qm "app-state deliverables (task data: keep this repo private)"
+            git push -qf origin held
+          fi
