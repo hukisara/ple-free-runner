@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - name: Free disk space
         run: |
-          CLASSIC_STORE=1 bash runner/tools/free-disk.sh
+          bash runner/tools/free-disk.sh
       - name: Clone PLE kit and harness
         env:
           HARNESS_REF: ${{ inputs.harness_ref || 'main' }}
