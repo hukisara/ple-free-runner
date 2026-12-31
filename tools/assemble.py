@@ -39,7 +39,10 @@ for a in arts:
         audit = any(n == "ple-kit/status.log" and b"audit:" in z.read(n) for n in z.namelist())
     mf = dest / "harness/artifacts/manifest.json"
     info = json.loads(mf.read_text())["tasks"].get(task) if mf.is_file() else None
-    if audit or not info or info.get("ended") != "ok" or info.get("reward") is None:
+    # upload-artifact drops hidden folders by default: a task whose listed files are not all there
+    # (app-state deliverables) is incomplete, and its file list names task files. Leave it out.
+    lost = info and any(not (mf.parent / task / "files" / f).is_file() for f in info.get("files", {}))
+    if audit or lost or not info or info.get("ended") != "ok" or info.get("reward") is None:
         checked.append({"task": task, "artifact": a["id"], "used": False})
         continue
     r = subprocess.run(["uv", "run", "python", "-m", "kit", "artifacts", str(entry), "--from", str(dest / "harness")],

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/assemble-submission.yml]
+    paths: [.github/workflows/assemble-submission.yml, tools/assemble.py]
 permissions:
   contents: write
   actions: read
