@@ -1,0 +1,30 @@
+name: disk-guard-test
+# Synthetic check of tools/diskguard.py with a throwaway container. No task data, no secrets.
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/diskguard.py, .github/workflows/disk-guard-test.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          docker run -d --name quiet busybox sh -c 'mkdir -p /app/output && echo KEEP-ME > /app/output/report.md && sleep 600'
+          sleep 3
+          # threshold below free space: nothing may happen
+          LOW_GB=0 INTERVAL=2 SAMPLE_SEC=1 timeout 8 python3 tools/diskguard.py "$PWD/idle" /app/output || true
+          test ! -d idle/rescue
+          test "$(docker inspect -f '{{.State.Running}}' quiet)" = true
+          # threshold above free space: rescue, report, kill
+          LOW_GB=100000 INTERVAL=2 COOLDOWN=600 timeout 60 python3 tools/diskguard.py "$PWD/low" /app/output || true
+          cat low/disk.log | head -60
+          test "$(docker inspect -f '{{.State.Running}}' quiet)" = false
+          mkdir got && for f in low/rescue/*.tar.gz; do tar -xzf "$f" -C got; done
+          grep -q KEEP-ME got/output/report.md
+          echo "guard: deliverable rescued, containers stopped"

@@ -46,7 +46,7 @@ def report(full):
 def rescue():
     for i, c in enumerate(sh("docker ps -aq").split()):
         for j, p in enumerate(paths):
-            dest = out / "rescue" / f"c{i}-{j}.tar.gz"
+            dest = out / "rescue" / f"{time.strftime('%H%M%S')}-c{i}-{j}.tar.gz"
             dest.parent.mkdir(exist_ok=True)
             sh(f"docker cp {c}:'{p.rstrip('/')}' - 2>/dev/null | head -c {CAP} | gzip > '{dest}'", 300)
             if dest.stat().st_size <= 40:
@@ -66,7 +66,7 @@ while True:
         if free() < LOW:
             sh("docker kill $(docker ps -q) 2>/dev/null")
             say("killed all containers")
-            break
+            time.sleep(float(os.environ.get("COOLDOWN", "120")))  # stay on: the kit may start the task again
     elif time.time() - last > SAMPLE:
         last = time.time()
         report(full=False)
