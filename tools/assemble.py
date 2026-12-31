@@ -1,0 +1,77 @@
+"""Import the missing dev tasks' deliverables from this repo's own Actions artifacts.
+
+Runs inside GitHub Actions. Public repo: print task ids, rewards and counts only, never content.
+Per missing task it takes the newest artifact whose run ended "ok" with a reward and is not an
+audit run (newest, not best score). Trajectories are never kept.
+"""
+import hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
+
+repo = os.environ["GITHUB_REPOSITORY"]
+entry = pathlib.Path(sys.argv[1]).resolve()
+kit = pathlib.Path(sys.argv[2]).resolve()
+out = pathlib.Path(sys.argv[3]).resolve()
+
+
+def gh(path):
+    return subprocess.run(["gh", "api", path], check=True, capture_output=True).stdout
+
+
+have = set(json.loads((entry / "artifacts/manifest.json").read_text())["tasks"])
+arts = json.loads(gh(f"repos/{repo}/actions/artifacts?per_page=100"))["artifacts"]
+arts = sorted((a for a in arts if not a["expired"] and a["name"].startswith("artifacts-")),
+              key=lambda a: a["created_at"], reverse=True)
+chosen, checked = {}, []
+work = pathlib.Path(tempfile.mkdtemp())
+for a in arts:
+    task = a["name"][len("artifacts-"):]
+    if task in have or task in chosen:
+        continue
+    blob = gh(f"repos/{repo}/actions/artifacts/{a['id']}/zip")
+    digest = "sha256:" + hashlib.sha256(blob).hexdigest()
+    if a.get("digest") and a["digest"] != digest:
+        sys.exit(f"digest mismatch for artifact {a['id']}")
+    dest = work / str(a["id"])
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        for n in z.namelist():
+            # only the exported deliverables; task folders and traces are never extracted
+            if n.startswith("harness/artifacts/") and not n.endswith("/trajectory.json"):
+                z.extract(n, dest)
+        audit = any(n == "ple-kit/status.log" and b"audit:" in z.read(n) for n in z.namelist())
+    mf = dest / "harness/artifacts/manifest.json"
+    info = json.loads(mf.read_text())["tasks"].get(task) if mf.is_file() else None
+    if audit or not info or info.get("ended") != "ok" or info.get("reward") is None:
+        checked.append({"task": task, "artifact": a["id"], "used": False})
+        continue
+    r = subprocess.run(["uv", "run", "python", "-m", "kit", "artifacts", str(entry), "--from", str(dest / "harness")],
+                       cwd=kit, capture_output=True, text=True)
+    if not (entry / "artifacts" / task).is_dir():
+        sys.exit(f"import failed for {task} (rc={r.returncode})")
+    model = json.loads(mf.read_text())["harness"].get("model_api")
+    chosen[task] = {"artifact": a["id"], "run": a["workflow_run"]["id"], "created": a["created_at"],
+                    "sha256": digest, "reward": info["reward"], "model": model}
+
+for t in entry.glob("artifacts/*/trajectory.json"):
+    t.unlink()
+
+# key-pattern scan, looking inside zipped office files too
+KEY = re.compile(rb"AIza[0-9A-Za-z_\-]{35}|hf_[A-Za-z0-9]{30,}|AQ\.[A-Za-z0-9_\-]{40,}|gh[ps]_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_\-]{32,}")
+hits = 0
+for f in (entry / "artifacts").rglob("*"):
+    if not f.is_file():
+        continue
+    blobs = [f.read_bytes()]
+    if zipfile.is_zipfile(f):
+        with zipfile.ZipFile(f) as z:
+            blobs += [z.read(n) for n in z.namelist()]
+    hits += sum(bool(KEY.search(b)) for b in blobs)
+if hits:
+    sys.exit(f"key pattern found in {hits} place(s); nothing pushed")
+
+r = subprocess.run(["uv", "run", "python", "-m", "kit", "artifacts", str(entry)], cwd=kit, capture_output=True, text=True)
+summary = [l for l in r.stdout.splitlines() if "dev tasks usable" in l]
+print(f"kit artifacts rc={r.returncode}", *summary, sep="\n")
+for t, c in sorted(chosen.items()):
+    print(f"{t}\t{c['reward']:.3f}\t{c['artifact']}\t{c['model']}")
+print(f"imported {len(chosen)}; skipped candidates {len(checked)}; total tasks {len(json.loads((entry / 'artifacts/manifest.json').read_text())['tasks'])}")
+shutil.copytree(entry / "artifacts", out / "artifacts")
+(out / "selection.json").write_text(json.dumps({"rc": r.returncode, "summary": summary, "chosen": chosen, "skipped": checked}, indent=1))

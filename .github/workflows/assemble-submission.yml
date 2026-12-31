@@ -1,0 +1,40 @@
+name: assemble-submission
+# Imports the missing dev tasks from this repo's own run artifacts with the official kit and
+# pushes artifacts/ to the "assembled" branch. No secrets beyond the job token, no model calls.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/assemble-submission.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: runner
+      - run: |
+          git clone --depth 1 https://github.com/google-research/ple ple-kit
+          git clone https://github.com/hukisara/ple-budget-capped-harness entry
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          python3 -I runner/tools/assemble.py entry ple-kit out
+      - working-directory: runner
+        run: |
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git checkout --orphan assembled
+          git rm -rfq .
+          cp -r ../out/. .
+          git add artifacts selection.json
+          git commit -qm "assembled artifacts"
+          git push -qf origin assembled
+          git rev-parse HEAD
