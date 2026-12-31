@@ -1,0 +1,51 @@
+name: disk-probe
+# Reproduces the runner disk filling with a stand-in model (no API quota) and records what grows.
+# The guard kills the containers before the disk is full, so the log and the report survive.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Task id"
+        default: "backfeed-energization-reply"
+      sleeps:
+        description: "Stand-in model turns of 50 s"
+        default: "40"
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: runner
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+          git clone --depth 1 https://github.com/google-research/ple ple-kit
+          git clone --depth 1 https://github.com/hukisara/ple-budget-capped-harness harness
+          sed -i -e 's#model_api:.*#model_api: openai-compatible/probe\nmodel_base_url: https://example.invalid/v1#' -e 's/H_MAX_TURNS: "[0-9]*"/H_MAX_TURNS: "80"/' -e 's/H_TIME_CAP_MIN: "[0-9]*"/H_TIME_CAP_MIN: "120"/' harness/submission.yaml
+          rm -rf harness/artifacts harness/.git && mkdir -p harness/artifacts
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          uv tool install harbor==0.20.0 --with websockets
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SLEEPS: ${{ inputs.sleeps || '40' }}
+          TASK: ${{ inputs.task || 'backfeed-energization-reply' }}
+        run: |
+          SLEEPS="$SLEEPS" nohup python3 runner/tools/sleepmodel.py > /tmp/model.log 2>&1 &
+          LOW_GB=10 nohup python3 runner/tools/diskguard.py "$PWD/guard" /app/output /filesystem /app/tools/.apps_data > /tmp/guard.log 2>&1 &
+          cd ple-kit
+          printf 'MODEL_API_KEY=dummy\nHF_TOKEN=%s\n' "$HF_TOKEN" > local.env
+          timeout 3300 uv run python eval/run.py ../harness --env-file local.env --model-base-url http://localhost:8090/v1 --tasks "$TASK" --trials 1 > /tmp/eval.log 2>&1 || true
+          grep -E "failed|Error|No space|passed|[0-9]\.[0-9]{3}" /tmp/eval.log | cut -c1-200 | tail -n 15
+      - if: always()
+        run: |
+          cat guard/disk.log | tail -n 300
+          cat /tmp/guard.log | tail -n 20
+          df -h /

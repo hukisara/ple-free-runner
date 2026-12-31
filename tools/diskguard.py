@@ -1,0 +1,73 @@
+"""Disk watcher for the runner host.
+
+Samples free space and, below LOW_GB: records what is using the disk, empties docker json logs, and if that is
+not enough, copies the declared deliverables out of every container and kills the containers so the job can
+finish and upload. Without this a full disk kills the runner itself and nothing is kept.
+usage: diskguard.py OUT_DIR DELIVERABLE_PATH...      env: LOW_GB (8), INTERVAL (15), SAMPLE_SEC (180), CAP_MB (300)
+"""
+import os, pathlib, shutil, subprocess, sys, time
+
+out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+paths = sys.argv[2:]
+LOW = float(os.environ.get("LOW_GB", "8")) * 1e9
+INTERVAL = float(os.environ.get("INTERVAL", "15"))
+SAMPLE = float(os.environ.get("SAMPLE_SEC", "180"))
+CAP = int(os.environ.get("CAP_MB", "300")) * 1024 * 1024
+log = open(out / "disk.log", "a", buffering=1)
+
+
+def sh(cmd, t=120):
+    try:
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=t).stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "(timeout)"
+
+
+def free():
+    return shutil.disk_usage("/").free
+
+
+def say(s):
+    log.write(time.strftime("%H:%M:%S ") + s + "\n")
+
+
+def report(full):
+    say(f"free={free() / 1e9:.1f}GB")
+    say("dirs:\n" + sh("sudo du -xsh /var/lib/docker/containers /var/lib/docker/overlay2 /var/lib/docker/volumes "
+                       "/var/lib/docker/buildkit /tmp $HOME/.cache $GITHUB_WORKSPACE 2>/dev/null"))
+    say("containers:\n" + sh("docker ps -as --format '{{.ID}} {{.Image}} {{.Status}} {{.Size}}' | cut -c1-160"))
+    for c in sh("docker ps -q").split():
+        say(f"inside {c}:\n" + sh(f"docker exec {c} sh -c 'du -xk -d3 / 2>/dev/null | sort -rn | head -12' | cut -c1-160"))
+    if full:
+        say("big files:\n" + sh("sudo find / -xdev -type f -size +500M -printf '%s %p\\n' 2>/dev/null | sort -rn | head -15 | cut -c1-200", 300))
+        say("system df:\n" + sh("docker system df"))
+
+
+def rescue():
+    for i, c in enumerate(sh("docker ps -aq").split()):
+        for j, p in enumerate(paths):
+            dest = out / "rescue" / f"c{i}-{j}.tar.gz"
+            dest.parent.mkdir(exist_ok=True)
+            sh(f"docker cp {c}:'{p.rstrip('/')}' - 2>/dev/null | head -c {CAP} | gzip > '{dest}'", 300)
+            if dest.stat().st_size <= 40:
+                dest.unlink()
+            else:
+                say(f"rescued {c}:{p} -> {dest.name} ({dest.stat().st_size} bytes)")
+
+
+last = 0.0
+while True:
+    if free() < LOW:
+        say(f"LOW free={free() / 1e9:.1f}GB < {LOW / 1e9:.1f}GB")
+        rescue()  # first: deliverables are small and must survive whatever happens next
+        report(full=True)
+        sh("sudo sh -c 'truncate -s 0 /var/lib/docker/containers/*/*-json.log'")
+        say(f"after log truncation free={free() / 1e9:.1f}GB")
+        if free() < LOW:
+            sh("docker kill $(docker ps -q) 2>/dev/null")
+            say("killed all containers")
+            break
+    elif time.time() - last > SAMPLE:
+        last = time.time()
+        report(full=False)
+    time.sleep(INTERVAL)
