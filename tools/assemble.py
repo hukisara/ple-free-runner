@@ -19,7 +19,8 @@ def gh(path):
     return subprocess.run(["gh", "api", path], check=True, capture_output=True).stdout
 
 
-have = set(json.loads((entry / "artifacts/manifest.json").read_text())["tasks"])
+present = json.loads((entry / "artifacts/manifest.json").read_text())["tasks"]
+have = {t for t, v in present.items() if v.get("ended") == "ok"}  # a run that ended badly may be replaced
 arts = json.loads(gh(f"repos/{repo}/actions/artifacts?per_page=100"))["artifacts"]
 arts = sorted((a for a in arts if not a["expired"] and a["name"].startswith("artifacts-")),
               key=lambda a: a["created_at"], reverse=True)
@@ -28,7 +29,7 @@ later = []  # ran to the end but has no grade (grader quota): used only if no gr
 work = pathlib.Path(tempfile.mkdtemp())
 def consider(a, ungraded):
     task = a["name"][len("artifacts-"):]
-    if task in have or task in chosen or task in held:
+    if task in have or task in chosen or task in held or (ungraded and task in present):
         return
     blob = gh(f"repos/{repo}/actions/artifacts/{a['id']}/zip")
     digest = "sha256:" + hashlib.sha256(blob).hexdigest()
