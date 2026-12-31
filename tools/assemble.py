@@ -49,7 +49,9 @@ def consider(a, ungraded):
     graded = bool(info) and info.get("reward") is not None
     why = dict(manifest=bool(info), ended=info and info.get("ended"), graded=graded,
                files=len(info.get("files", {})) if info else 0, lost=bool(lost), audit=audit)
-    if audit or lost or not info or info.get("ended") != "ok" or (not graded and not (ungraded and info.get("files"))):
+    # second pass (`ungraded`): no clean graded run exists, so take any run that left files, and record how it ended
+    usable = bool(info) and ((info.get("ended") == "ok" and graded) or (ungraded and bool(info.get("files"))))
+    if audit or lost or not usable:
         if not ungraded:
             checked.append({"task": task, "artifact": a["id"], "used": False, **why})
             later.append(a)
@@ -66,7 +68,7 @@ def consider(a, ungraded):
         sys.exit(f"import failed for {task} (rc={r.returncode})")
     model = json.loads(mf.read_text())["harness"].get("model_api")
     (held if state else chosen)[task] = {"artifact": a["id"], "run": a["workflow_run"]["id"], "created": a["created_at"],
-                    "sha256": digest, "reward": info.get("reward"), "model": model}
+                    "sha256": digest, "reward": info.get("reward"), "model": model, "ended": info.get("ended")}
 
 
 for a in arts:
@@ -99,7 +101,7 @@ fmt = lambda v: "ungraded" if v is None else f"{v:.3f}"
 for c in checked:
     print("skipped", c)
 for t, c in sorted(chosen.items()):
-    print(f"{t}\t{fmt(c['reward'])}\t{c['artifact']}\t{c['model']}")
+    print(f"{t}\t{fmt(c['reward'])}\t{c['artifact']}\t{c['model']}\t{c['ended']}")
 print(f"imported {len(chosen)}; skipped candidates {len(checked)}; total tasks {len(json.loads((entry / 'artifacts/manifest.json').read_text())['tasks'])}")
 for t, c in sorted(held.items()):
     print(f"held\t{t}\t{fmt(c['reward'])}\t{c['artifact']}")
