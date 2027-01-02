@@ -1,0 +1,17 @@
+I have completed the verification task for Package A Verification Register Item 051 regarding the Block C spread footings and long-term settlement of the underlying compressible clay. 
+
+### Summary of Deliverable
+* **Deliverable**: Verification Memorandum for Package A Verification Register Item 051
+* **File Path**: `Thelbridge_Verification_Memo_Item051_BlockC.docx` (saved in `/filesystem`)
+* **Format**: Microsoft Word (`.docx`), strictly adhering to the template styling, typography, and five-section structure prescribed in `Thelbridge_Verification_Memo_TEMPLATE_v1.docx`.
+* **Routing**: From Rahul Nimkar (Geotechnical Reviewer) to Adrian Vance (Project Engineer, Owner’s Representative), copied to Rachel Marlbeck (University Program Director, Owner).
+
+---
+
+### Key Findings and Results
+1. **Scope & Review Basis**: Evaluated Block C spread footings against project serviceability settlement tolerances ($\le 1.0\text{ in}$ total, $\le 0.5\text{ in}$ differential) using Kelbrook GIR Rev.2, Vantree Lab Report VMT-2025-0109-CON, EOR Calculation CB-GEO-007, and Rowan Bay Block C Settlement Monitoring Records (Workbook SM-BLKC-2026-Rev14).
+2. **EOR Calculation Deficiency**: Audited EOR Calculation CB-GEO-007 and identified a material omission on Sheet 4: primary consolidation settlement was omitted ("Not computed. Serviceability taken from the immediate settlement result on Sheet 3"), leaving long-term settlement of the 18-ft compressible CL clay layer unevaluated.
+3. **Independent Primary Consolidation Calculation**: Applying Terzaghi’s one-dimensional consolidation equation with stratum parameters ($H = 18\text{ ft} = 216\text{ in}$, $C_c = 0.28$, $e_0 = 0.92$, $\sigma'_0 = 1,850\text{ psf}$, $\sigma'_p = 1,900\text{ psf}$, $\Delta\sigma = 900\text{ psf}$) yielded a primary consolidation settlement of $\approx 5.1\text{ to }5.4\text{ in}$. Combined with Schmertmann immediate elastic settlement ($S_i = 0.9\text{ in}$), the **total projected settlement is $6.0\text{ to }6.3\text{ in}$**.
+4. **Tolerance Violation**: The projected total settlement ($6.0\text{ to }6.3\text{ in}$) exceeds the allowable maximum total settlement tolerance ($1.0\text{ in}$) by over $500\%$, representing a severe structural serviceability failure.
+5. **Field Monitoring Correlation**: Precise differential leveling records through Round 15 (June 26, 2026) show $0.61\text{ in}$ cumulative settlement at interior column C-7 (MP-7). Furthermore, settlement rates are non-stabilizing and accelerating (incremental velocity increasing from $0.03\text{ in}$ to $0.07\text{ in}$ per 14-day interval in recent rounds), confirming active primary consolidation under ongoing superstructure loading.
+6. **Disposition & Corrective Action**: Assigned formal disposition **NOT VERIFIED**. Item 051 remains open pending a comprehensive settlement re-evaluation report (incorporating primary consolidation, secondary compression, and time-rate analyses) and foundation mitigation recommendations, required to be produced by the Structural Engineer of Record (Gregory Nash, PE / Calloway Braddock) in consultation with the Geotechnical Engineer of Record (Kelbrook Geotechnical) and Testing Laboratory (Vantree).

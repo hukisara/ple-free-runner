@@ -1,0 +1,30 @@
+{
+ "rc": 0,
+ "summary": [
+  "artifacts/: 23 of 29 dev tasks usable, 2 empty, 4 missing"
+ ],
+ "chosen": {
+  "les-mesh-resolution": {
+   "artifact": 18391132143,
+   "run": 53111165150,
+   "created": "2027-01-01T08:37:09Z",
+   "sha256": "sha256:c91dc8a80b1cc24c414597c104a6a722d3ac7ceb9ac95bbf9bdd3bf55df5a4fa",
+   "reward": 0.134146,
+   "model": "openai-compatible/gemini-3.5-flash-lite",
+   "ended": "ok"
+  }
+ },
+ "skipped": [
+  {
+   "task": "pre-application-capacity-response",
+   "artifact": 18456258454,
+   "used": false,
+   "manifest": true,
+   "ended": "ok",
+   "graded": true,
+   "files": 105,
+   "lost": true,
+   "audit": false
+  }
+ ]
+}
